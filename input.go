@@ -603,7 +603,12 @@ var linuxFKeys = map[rune]Key{
 func (ip *inputParser) scan() {
 	for _, r := range ip.buf {
 		ip.buf = ip.buf[1:]
-		ip.escChar = 0
+		if ip.state == istInit {
+			// Outside a sequence the introducer is meaningless; inside one it is
+			// what the timeout path reports, so it has to survive the parameter
+			// and intermediate bytes that follow it.
+			ip.escChar = 0
+		}
 		ip.keyTime = time.Now()
 		c1 := false
 		if r >= 0xA0 {
@@ -853,10 +858,23 @@ func (ip *inputParser) scan() {
 		if ip.state == istEsc {
 			ip.postKey(KeyEscape, "", ModNone)
 		} else if ec := ip.escChar; ec != 0 {
+			// The sequence never finished, so report what arrived as input: the
+			// introducer as Alt+<key>, then every parameter and intermediate
+			// byte in the order it came. Dropping them loses keystrokes; adding
+			// the introducer twice would invent them.
 			ip.postKey(KeyRune, string(ec), ModAlt)
+			for _, b := range ip.csiParams {
+				ip.postKey(KeyRune, string(b), ModNone)
+			}
+			for _, b := range ip.csiInterm {
+				ip.postKey(KeyRune, string(b), ModNone)
+			}
 		}
 		// if we take too long between bytes, reset the state machine.
 		ip.state = istInit
+		ip.escChar = 0
+		ip.csiParams = nil
+		ip.csiInterm = nil
 		ip.discardString = false
 	}
 }
